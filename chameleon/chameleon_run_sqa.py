@@ -267,7 +267,9 @@ def main():
     # pdb.set_trace()
     for epoch in range(configs.resume, configs.num_epochs):
 
-        scheduled_stage = epoch // configs.epochs_per_stage
+        scheduled_stage = min(
+            configs.max_latent_stage, epoch // configs.epochs_per_stage + 1
+        )
     
         np.random.seed(epoch) 
 

@@ -212,9 +212,9 @@ def get_cot_latent_dataset(
     n_additional_tokens = 0 if no_special_marker else 2
 
     def process_dataset(sample):
-        scheduled_stage_to_train = scheduled_stage
-        
-        if scheduled_stage_to_train > configs.max_latent_stage:
+        scheduled_stage_to_train = min(scheduled_stage, configs.max_latent_stage)
+
+        if scheduled_stage > configs.max_latent_stage:
             n_skip_steps = 10000  # skip all
             if configs.pad_latent_to_max:
                 n_latent_tokens = configs.max_latent_stage
@@ -224,10 +224,8 @@ def get_cot_latent_dataset(
                 )
 
         else:
-            n_skip_steps, n_latent_tokens = (
-                scheduled_stage_to_train,
-                scheduled_stage_to_train,
-            )
+            n_skip_steps = max(scheduled_stage_to_train - 1, 0)
+            n_latent_tokens = scheduled_stage_to_train
 
         tokens = (
             sample["question_tokenized"]
