@@ -155,7 +155,7 @@ class IVTLR(nn.Module):
 
                 all_logits.append(logits_this)
 
-                #   Top-K
+                #   Top-K: select image tokens by average attention on the last generated token.
                 avg_attn = torch.cat(attentions, dim=1).mean(dim=1)  # (B, seq_len)
                 current_seq_len = avg_attn.size(1)
                 select_image_embeds = []
@@ -168,6 +168,7 @@ class IVTLR(nn.Module):
                     invalid = ~allowed_positions
                     scores[invalid] = float("-inf")
 
+                    # Only score tokens inside the image span and take the top-K positions.
                     rel_scores = scores[vs+1 : ve]  # (image_len,)
                     topk_rel = rel_scores.topk(self.num_selected_patches, sorted=False)[1]  # rel idx
                     abs_idxs = (vs + 1) + topk_rel
@@ -454,5 +455,4 @@ class IVTLR(nn.Module):
             return torch.tensor(tokens).view(1, -1), current_inputs_embeds
         else:
             return torch.tensor(tokens).view(1, -1)
-
 
