@@ -48,7 +48,7 @@ class IVTLR(nn.Module):
         num_selected_patches: int = 32,
         dino_loss_weight: float = 0.0,
         dino_projector_dim: int = 1024,
-        dino_z_dim: int | None = None,
+        dino_z_dim: int = 768,
     ):
 
         super(IVTLR, self).__init__()
@@ -214,11 +214,10 @@ class IVTLR(nn.Module):
                     if dino_patch_tokens is not None and self.dino_loss_weight > 0:
                         dino_tokens_b = dino_patch_tokens[b]
                         if self.dino_proj is None:
-                            z_dim = self.dino_z_dim or dino_tokens_b.size(-1)
                             self.dino_proj = AlignmentProjector(
                                 self.base_causallm.config.hidden_size,
                                 self.dino_projector_dim,
-                                z_dim,
+                                self.dino_z_dim,
                             ).to(dino_tokens_b.device)
                         valid_mask = topk_rel < dino_tokens_b.size(0)
                         if valid_mask.any():
