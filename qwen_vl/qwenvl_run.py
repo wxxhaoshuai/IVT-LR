@@ -354,7 +354,8 @@ def main():
             outputs = model_engine(**batch, dino_patch_tokens=dino_patch_tokens)
             loss = outputs.loss
             dino_loss = outputs.dino_loss
-            print(f"loss: {loss}, dino_loss: {dino_loss}")
+            if rank == 0:
+                print(f"loss: {loss}, dino_loss: {dino_loss}", flush=True)
             model_engine.backward(loss)
             model_engine.step()
             
