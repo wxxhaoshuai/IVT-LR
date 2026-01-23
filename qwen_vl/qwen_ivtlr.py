@@ -155,7 +155,10 @@ class IVTLR(nn.Module):
 
                 all_logits.append(logits_this)
 
-                #   Top-K: select image tokens by average attention on the last generated token.
+                #   Top-K: 用“当前阶段末尾 token”的平均注意力选择图像 token。
+                #   1) outputs.attentions: 各层各头注意力 -> 拼接到 head 维后取均值，得到 (B, seq_len, seq_len) 的平均注意力。
+                #   2) last_attn: 取 end-1 位置（当前阶段最后一个 token）对整段序列的注意力分布。
+                #   3) 结合 image_mask 过滤不可选/已选过的图像 token，只在图像 span 内做 Top-K。
                 avg_attn = torch.cat(attentions, dim=1).mean(dim=1)  # (B, seq_len)
                 current_seq_len = avg_attn.size(1)
                 select_image_embeds = []
@@ -168,12 +171,13 @@ class IVTLR(nn.Module):
                     invalid = ~allowed_positions
                     scores[invalid] = float("-inf")
 
-                    # Only score tokens inside the image span and take the top-K positions.
+                    # 仅在图像 span (vs+1:ve) 内打分并取 Top-K，得到相对索引后映射回绝对位置。
                     rel_scores = scores[vs+1 : ve]  # (image_len,)
                     topk_rel = rel_scores.topk(self.num_selected_patches, sorted=False)[1]  # rel idx
                     abs_idxs = (vs + 1) + topk_rel
                     logging.debug(f"topk_rel: {topk_rel}")
                     logging.debug(f"abs idx: {abs_idxs}")
+                    # 标记为已选，后续阶段不会重复选择同一图像 token。
                     image_mask[b, abs_idxs] = False
 
                     picked = inputs_embeds[b, abs_idxs, :]  # (K, D)
@@ -455,4 +459,3 @@ class IVTLR(nn.Module):
             return torch.tensor(tokens).view(1, -1), current_inputs_embeds
         else:
             return torch.tensor(tokens).view(1, -1)
-
