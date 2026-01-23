@@ -148,7 +148,22 @@ def main():
     
     model.print_trainable_parameters()
 
-    model = IVTLR(model, latent_id, start_id, end_id, tokenizer.eos_token_id, image_token_id, visual_start_id, visual_end_id)
+    dino_loss_weight = getattr(configs, "dino_loss_weight", 0.0)
+    dino_projector_dim = getattr(configs, "dino_projector_dim", 1024)
+    dino_z_dim = getattr(configs, "dino_z_dim", 768)
+    model = IVTLR(
+        model,
+        latent_id,
+        start_id,
+        end_id,
+        tokenizer.eos_token_id,
+        image_token_id,
+        visual_start_id,
+        visual_end_id,
+        dino_loss_weight=dino_loss_weight,
+        dino_projector_dim=dino_projector_dim,
+        dino_z_dim=dino_z_dim,
+    )
 
     print(f"Running Deepspeed on rank = {rank}, world size = {world_size}")
     model = model.to(rank)
@@ -164,6 +179,13 @@ def main():
     )
 
     del model
+
+    dino_model = None
+    if dino_loss_weight > 0:
+        dino_model = torch.hub.load("facebookresearch/dinov2", "dinov2_vitb14")
+        dino_model.eval().to(rank)
+        for param in dino_model.parameters():
+            param.requires_grad = False
 
     dataset = load_dataset("LightChen2333/M3CoT")
 
@@ -323,7 +345,13 @@ def main():
                 key: batch[key].to(rank) for key in batch.keys() if key != "idx"
             }
 
-            outputs = model_engine(**batch)
+            dino_patch_tokens = None
+            if dino_model is not None:
+                with torch.no_grad():
+                    dino_inputs = batch["pixel_values"].float()
+                    dino_features = dino_model.forward_features(dino_inputs)
+                    dino_patch_tokens = dino_features["x_norm_patchtokens"]
+            outputs = model_engine(**batch, dino_patch_tokens=dino_patch_tokens)
             loss = outputs.loss
             print(f"loss: {loss}")
             model_engine.backward(loss)
