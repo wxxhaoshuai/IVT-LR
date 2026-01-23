@@ -179,6 +179,7 @@ class IVTLR(nn.Module):
                 all_logits.append(logits_this)
 
 
+                # Average attention across layers/heads, then pick image tokens with top-K scores.
                 avg_attn = torch.cat(attentions, dim=1).mean(dim=1)  # (B, seq_len)
                 current_seq_len = avg_attn.size(1)
                 select_image_embeds = []
@@ -196,6 +197,7 @@ class IVTLR(nn.Module):
                     scores[invalid] = float("-inf")
 
 
+                    # Only score tokens inside the image span and take the top-K positions.
                     rel_scores = scores[vs: ve]  # (image_len,)
                     topk_rel = rel_scores.topk(self.num_selected_patches, sorted=False)[1]  # rel idx
                     abs_idxs = vs + topk_rel  
