@@ -354,8 +354,18 @@ def main():
             outputs = model_engine(**batch, dino_patch_tokens=dino_patch_tokens)
             loss = outputs.loss
             dino_loss = outputs.dino_loss
+            loss_to_log = loss.detach()
+            dino_loss_to_log = dino_loss.detach()
+            if dist.is_available() and dist.is_initialized():
+                dist.all_reduce(loss_to_log, op=dist.ReduceOp.SUM)
+                dist.all_reduce(dino_loss_to_log, op=dist.ReduceOp.SUM)
+                loss_to_log = loss_to_log / world_size
+                dino_loss_to_log = dino_loss_to_log / world_size
             if rank == 0:
-                print(f"loss: {loss}, dino_loss: {dino_loss}", flush=True)
+                print(
+                    f"loss: {loss_to_log}, dino_loss: {dino_loss_to_log}",
+                    flush=True,
+                )
             model_engine.backward(loss)
             model_engine.step()
             
