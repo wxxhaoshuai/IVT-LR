@@ -228,7 +228,9 @@ class IVTLR(nn.Module):
                             llm_selected = quarter_hidden[b, abs_idxs_valid, :]
                             llm_projected = self.dino_proj(llm_selected)
                             dino_loss_total = dino_loss_total + torch.mean(
-                                (llm_projected - dino_selected) ** 2
+                                1.0 - torch.nn.functional.cosine_similarity(
+                                    llm_projected, dino_selected, dim=-1
+                                )
                             )
                             dino_loss_count += 1
 
