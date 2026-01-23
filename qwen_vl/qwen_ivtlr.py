@@ -31,6 +31,7 @@ class IVTLR(nn.Module):
         visual_start_id,
         visual_end_id,
         num_selected_patches: int = 32,
+        dino_loss_weight: float = 0.0,
     ):
 
         super(IVTLR, self).__init__()
@@ -44,6 +45,8 @@ class IVTLR(nn.Module):
         self.visual_start_id = visual_start_id
         self.visual_end_id = visual_end_id
         self.num_selected_patches = num_selected_patches
+        self.dino_loss_weight = dino_loss_weight
+        self.dino_proj = nn.LazyLinear(self.base_causallm.config.hidden_size)
 
         # tested with GPT2 and Llama3
         if isinstance(self.base_causallm, GPT2LMHeadModel):
@@ -61,6 +64,7 @@ class IVTLR(nn.Module):
         position_ids: torch.LongTensor,      # shape = (B, S)
         pixel_values: torch.FloatTensor,     # shape = (B, 3, H, W)
         image_grid_thw: torch.Tensor = None,
+        dino_patch_tokens: torch.FloatTensor = None,
         **kwargs
     ):
 
@@ -120,6 +124,8 @@ class IVTLR(nn.Module):
         
         kv_cache = None
         all_logits = []
+        dino_loss_total = torch.tensor(0.0, device=input_ids.device)
+        dino_loss_count = 0
 
         if max_n_latents > 0:
             for pass_idx in range(max_n_latents):
@@ -148,10 +154,13 @@ class IVTLR(nn.Module):
                         use_cache=True,
                     )
 
-                logits_this = outputs.logits                   
-                hidden_states = outputs.hidden_states[-1]      
+                logits_this = outputs.logits
+                hidden_states = outputs.hidden_states[-1]
                 attentions    = outputs.attentions              # list of (B, heads, seq_len, seq_len)
                 kv_cache      = outputs.past_key_values
+                # 取约 1/4 层深度的隐状态（包含 embedding 输出在内），用于对齐监督。
+                quarter_idx = max(1, len(outputs.hidden_states) // 4)
+                quarter_hidden = outputs.hidden_states[quarter_idx]
 
                 all_logits.append(logits_this)
 
@@ -182,6 +191,20 @@ class IVTLR(nn.Module):
 
                     picked = inputs_embeds[b, abs_idxs, :]  # (K, D)
                     select_image_embeds.append(picked)
+
+                    if dino_patch_tokens is not None and self.dino_loss_weight > 0:
+                        dino_tokens_b = dino_patch_tokens[b]
+                        valid_mask = topk_rel < dino_tokens_b.size(0)
+                        if valid_mask.any():
+                            topk_rel_valid = topk_rel[valid_mask]
+                            abs_idxs_valid = abs_idxs[valid_mask]
+                            dino_selected = dino_tokens_b[topk_rel_valid].detach()
+                            llm_selected = quarter_hidden[b, abs_idxs_valid, :]
+                            dino_selected = self.dino_proj(dino_selected)
+                            dino_loss_total = dino_loss_total + torch.mean(
+                                (llm_selected - dino_selected) ** 2
+                            )
+                            dino_loss_count += 1
 
                 select_image_embeds = torch.stack(select_image_embeds, dim=0)  # (B, K, D)
                 inputs_embeds_detached = inputs_embeds.detach().clone()
@@ -317,6 +340,8 @@ class IVTLR(nn.Module):
         shift_labels = new_labels[..., 1:].contiguous()
         loss_fct = CrossEntropyLoss(ignore_index=-100)
         loss = loss_fct(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))
+        if dino_loss_count > 0:
+            loss = loss + self.dino_loss_weight * (dino_loss_total / dino_loss_count)
 
         return Outputs(loss=loss, inputs_embeds=inputs_embeds, logits=logits)
 
