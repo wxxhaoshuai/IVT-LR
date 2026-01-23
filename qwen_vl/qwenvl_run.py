@@ -353,7 +353,8 @@ def main():
                     dino_patch_tokens = dino_features["x_norm_patchtokens"]
             outputs = model_engine(**batch, dino_patch_tokens=dino_patch_tokens)
             loss = outputs.loss
-            print(f"loss: {loss}")
+            dino_loss = outputs.dino_loss
+            print(f"loss: {loss}, dino_loss: {dino_loss}")
             model_engine.backward(loss)
             model_engine.step()
             

@@ -14,7 +14,7 @@ logging.basicConfig(
 import pdb
 from transformers.cache_utils import DynamicCache
 
-Outputs = namedtuple("Outputs", ["loss", "inputs_embeds", "logits"])
+Outputs = namedtuple("Outputs", ["loss", "inputs_embeds", "logits", "dino_loss"])
 MAX_N_LATENT = 4
 
 
@@ -367,10 +367,17 @@ class IVTLR(nn.Module):
         shift_labels = new_labels[..., 1:].contiguous()
         loss_fct = CrossEntropyLoss(ignore_index=-100)
         loss = loss_fct(shift_logits.view(-1, shift_logits.size(-1)), shift_labels.view(-1))
+        dino_loss = torch.tensor(0.0, device=input_ids.device)
         if dino_loss_count > 0:
-            loss = loss + self.dino_loss_weight * (dino_loss_total / dino_loss_count)
+            dino_loss = dino_loss_total / dino_loss_count
+            loss = loss + self.dino_loss_weight * dino_loss
 
-        return Outputs(loss=loss, inputs_embeds=inputs_embeds, logits=logits)
+        return Outputs(
+            loss=loss,
+            inputs_embeds=inputs_embeds,
+            logits=logits,
+            dino_loss=dino_loss,
+        )
 
 
     def train(self, mode=True):
