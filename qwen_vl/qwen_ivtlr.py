@@ -18,6 +18,21 @@ Outputs = namedtuple("Outputs", ["loss", "inputs_embeds", "logits"])
 MAX_N_LATENT = 4
 
 
+class AlignmentProjector(nn.Module):
+    def __init__(self, hidden_size, projector_dim, z_dim):
+        super().__init__()
+        self.projector = nn.Sequential(
+            nn.Linear(hidden_size, projector_dim),
+            nn.SiLU(),
+            nn.Linear(projector_dim, projector_dim),
+            nn.SiLU(),
+            nn.Linear(projector_dim, z_dim),
+        )
+
+    def forward(self, x):
+        return self.projector(x)
+
+
 class IVTLR(nn.Module):
 
     def __init__(
@@ -32,6 +47,8 @@ class IVTLR(nn.Module):
         visual_end_id,
         num_selected_patches: int = 32,
         dino_loss_weight: float = 0.0,
+        dino_projector_dim: int = 1024,
+        dino_z_dim: int | None = None,
     ):
 
         super(IVTLR, self).__init__()
@@ -46,7 +63,9 @@ class IVTLR(nn.Module):
         self.visual_end_id = visual_end_id
         self.num_selected_patches = num_selected_patches
         self.dino_loss_weight = dino_loss_weight
-        self.dino_proj = nn.LazyLinear(self.base_causallm.config.hidden_size)
+        self.dino_projector_dim = dino_projector_dim
+        self.dino_z_dim = dino_z_dim
+        self.dino_proj = None
 
         # tested with GPT2 and Llama3
         if isinstance(self.base_causallm, GPT2LMHeadModel):
@@ -194,15 +213,22 @@ class IVTLR(nn.Module):
 
                     if dino_patch_tokens is not None and self.dino_loss_weight > 0:
                         dino_tokens_b = dino_patch_tokens[b]
+                        if self.dino_proj is None:
+                            z_dim = self.dino_z_dim or dino_tokens_b.size(-1)
+                            self.dino_proj = AlignmentProjector(
+                                self.base_causallm.config.hidden_size,
+                                self.dino_projector_dim,
+                                z_dim,
+                            ).to(dino_tokens_b.device)
                         valid_mask = topk_rel < dino_tokens_b.size(0)
                         if valid_mask.any():
                             topk_rel_valid = topk_rel[valid_mask]
                             abs_idxs_valid = abs_idxs[valid_mask]
                             dino_selected = dino_tokens_b[topk_rel_valid].detach()
                             llm_selected = quarter_hidden[b, abs_idxs_valid, :]
-                            dino_selected = self.dino_proj(dino_selected)
+                            llm_projected = self.dino_proj(llm_selected)
                             dino_loss_total = dino_loss_total + torch.mean(
-                                (llm_selected - dino_selected) ** 2
+                                (llm_projected - dino_selected) ** 2
                             )
                             dino_loss_count += 1
 
